@@ -1,0 +1,251 @@
+{
+  "name": "Keyword Research AI Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Instructions\n1. Set your seed keyword in the 'Seed Keyword Input' node\n2. Add your OpenAI/Claude API key in the AI nodes\n3. Execute the workflow\n4. Get 50 ranked keywords by competition and search volume",
+        "height": 80,
+        "width": 300
+      },
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -112,
+        256
+      ],
+      "typeVersion": 1,
+      "id": "f75a0591-fcc4-4a7f-93ba-0b3c7dfe28b5"
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "seedKeyword",
+              "value": "global internship"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Seed Keyword Input",
+      "type": "n8n-nodes-base.set",
+      "position": [
+        112,
+        384
+      ],
+      "typeVersion": 1,
+      "id": "348d6359-0590-4e9f-bc11-0ced007f763e"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"llama-3.3-70b-versatile\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"Say hello\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "name": "Generate Keywords with AI",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [
+        336,
+        384
+      ],
+      "typeVersion": 4.1,
+      "id": "4dc8ea35-83f2-4efd-8a7b-7466fd24eabd",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "otsbDE9WqHo1uB2V",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse AI response and extract keywords\nconst response = $input.first().json;\n\n// Handle different response formats\nlet content;\nif (response.choices && response.choices[0] && response.choices[0].message) {\n  content = response.choices[0].message.content;\n} else if (response.content) {\n  content = response.content;\n} else if (typeof response === 'string') {\n  content = response;\n} else {\n  throw new Error('Unexpected response format: ' + JSON.stringify(response));\n}\n\nconsole.log('AI Response Content:', content);\n\n// Extract JSON array from the response\nlet keywords;\ntry {\n  // Try to parse as direct JSON\n  keywords = JSON.parse(content);\n} catch (e) {\n  // If that fails, try to extract JSON from markdown code blocks\n  // Match JSON array with more flexibility\n  const jsonMatch = content.match(/\\[[\\s\\S]*?\\]/);\n  \n  if (jsonMatch) {\n    try {\n      keywords = JSON.parse(jsonMatch[0]);\n    } catch (parseError) {\n      // Try cleaning the content\n      const cleaned = jsonMatch[0]\n        .replace(/```json/g, '')\n        .replace(/```/g, '')\n        .trim();\n      keywords = JSON.parse(cleaned);\n    }\n  } else {\n    // Last resort: extract keywords manually from text\n    const lines = content.split('\\n');\n    keywords = lines\n      .filter(line => line.trim().length > 0)\n      .map(line => line.replace(/^[\\d\\.\\-\\*\\s\"']+/, '').replace(/[\"',]+$/, '').trim())\n      .filter(keyword => keyword.length > 3 && !keyword.includes('keyword'));\n  }\n}\n\n// Ensure keywords is an array\nif (!Array.isArray(keywords)) {\n  throw new Error('Could not extract keyword array. Got: ' + typeof keywords);\n}\n\n// Clean up keywords (remove quotes, trim whitespace)\nkeywords = keywords.map(k => {\n  if (typeof k === 'string') {\n    return k.replace(/^[\"']+|[\"']+$/g, '').trim();\n  }\n  return String(k).trim();\n}).filter(k => k.length > 0);\n\n// Add the original seed keyword\nconst seedKeyword = $('Seed Keyword Input').first().json.seedKeyword;\nif (!keywords.includes(seedKeyword)) {\n  keywords.unshift(seedKeyword);\n}\n\nconsole.log('Total keywords extracted:', keywords.length);\n\n// Return as separate items for processing\nreturn keywords.slice(0, 70).map(keyword => ({ keyword }));"
+      },
+      "name": "Parse Keywords",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        560,
+        384
+      ],
+      "typeVersion": 2,
+      "id": "474af93b-e3fa-4f4e-878f-712433a19e44"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n     \"model\": \"llama-3.3-70b-versatile\",\n     \"messages\": [\n       {\n         \"role\": \"system\",\n         \"content\": \"You are an SEO expert who estimates keyword metrics. Provide realistic estimates based on keyword characteristics.\\n\\nCompetition scoring (1-100):\\n- Very specific long-tail (5+ words): 10-25\\n- Long-tail with intent (3-4 words): 25-40\\n- Medium tail with modifiers: 40-60\\n- Short competitive terms: 60-85\\n- Highly competitive single words: 85-100\\n\\nSearch volume factors:\\n- Question keywords: moderate volume (500-2000)\\n- Location-specific: lower to moderate (300-1500)\\n- How-to queries: moderate to high (1000-5000)\\n- Very specific long-tail: lower volume (100-800)\\n- General terms: high volume (2000-10000+)\\n- Niche technical terms: lower volume (200-1000)\"\n       },\n       {\n         \"role\": \"user\",\n         \"content\": \"Analyze this keyword: {{ $json.keyword }}\\n\\nProvide estimates for:\\n1. Monthly search volume (realistic number)\\n2. Competition score (1-100, lower is better for ranking)\\n3. Ranking difficulty (easy/medium/hard)\\n\\nReturn ONLY valid JSON:\\n{\\\"keyword\\\": \\\"{{ $json.keyword }}\\\", \\\"searchVolume\\\": <number>, \\\"competition\\\": <number>, \\\"difficulty\\\": \\\"<easy|medium|hard>\\\"}\"\n       }\n     ],\n     \"temperature\": 0.3\n   }",
+        "options": {}
+      },
+      "name": "Analyze Each Keyword",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [
+        768,
+        384
+      ],
+      "typeVersion": 4.1,
+      "id": "e89b825f-ccb4-4e50-b0b9-4aa821b9cfa9",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "otsbDE9WqHo1uB2V",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse the AI analysis response\nconst response = $input.first().json;\nconst content = response.choices[0].message.content;\n\nlet analysis;\ntry {\n  // Try to parse as direct JSON\n  analysis = JSON.parse(content);\n} catch (e) {\n  // If that fails, try to extract JSON from markdown\n  const jsonMatch = content.match(/\\{.*\\}/s);\n  if (jsonMatch) {\n    analysis = JSON.parse(jsonMatch[0]);\n  } else {\n    // Fallback with default values\n    analysis = {\n      keyword: $input.first().json.keyword,\n      searchVolume: 500,\n      competition: 50,\n      difficulty: 'medium'\n    };\n  }\n}\n\nreturn [analysis];"
+      },
+      "name": "Parse Analysis",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        992,
+        384
+      ],
+      "typeVersion": 2,
+      "id": "b4002485-fdad-4bc4-83b8-d352bbd4a8f3"
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "name": "Combine All Results",
+      "type": "n8n-nodes-base.aggregate",
+      "position": [
+        1216,
+        384
+      ],
+      "typeVersion": 1,
+      "id": "43ccc880-c11f-480d-86e6-f76df7b54005"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get all analyzed keywords\nconst items = $input.all();\n\n// Extract the data array from the aggregated results\nlet keywords;\nif (items[0].json.data) {\n  keywords = items[0].json.data;\n} else if (Array.isArray(items[0].json)) {\n  keywords = items[0].json;\n} else {\n  // If items are not aggregated, treat each item as a keyword\n  keywords = items.map(item => item.json);\n}\n\nconsole.log('Total keywords to sort:', keywords.length);\n\n// Sort by: 1) Lowest competition, 2) Highest search volume\nconst sorted = keywords.sort((a, b) => {\n  // Primary: lower competition is better\n  if (a.competition !== b.competition) {\n    return a.competition - b.competition;\n  }\n  // Secondary: higher search volume is better\n  return b.searchVolume - a.searchVolume;\n});\n\n// Take top 50\nconst top50 = sorted.slice(0, 50);\n\n// Add ranking and opportunity score\nconst ranked = top50.map((item, index) => ({\n  rank: index + 1,\n  keyword: item.keyword,\n  searchVolume: item.searchVolume,\n  competition: item.competition,\n  difficulty: item.difficulty,\n  opportunityScore: Math.round((item.searchVolume / 10) / (item.competition + 1))\n}));\n\nconsole.log('Top 50 keywords ranked');\n\n// Return each keyword as a separate item for CSV export\nreturn ranked.map(item => ({ json: item }));"
+      },
+      "name": "Rank & Sort Top 50",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        1440,
+        384
+      ],
+      "typeVersion": 2,
+      "id": "28c82616-9272-4583-a273-23ad2a78c0d3"
+    },
+    {
+      "parameters": {
+        "options": {
+          "fileName": "=keyword_research_{{ $now.format('yyyy-MM-dd') }}.csv"
+        }
+      },
+      "name": "Export to CSV",
+      "type": "n8n-nodes-base.convertToFile",
+      "position": [
+        1648,
+        384
+      ],
+      "typeVersion": 1,
+      "id": "a658d6a8-cf44-45ae-a1a1-ad8d470c62ac"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Seed Keyword Input": {
+      "main": [
+        [
+          {
+            "node": "Generate Keywords with AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Keywords with AI": {
+      "main": [
+        [
+          {
+            "node": "Parse Keywords",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Keywords": {
+      "main": [
+        [
+          {
+            "node": "Analyze Each Keyword",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze Each Keyword": {
+      "main": [
+        [
+          {
+            "node": "Parse Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Analysis": {
+      "main": [
+        [
+          {
+            "node": "Combine All Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine All Results": {
+      "main": [
+        [
+          {
+            "node": "Rank & Sort Top 50",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rank & Sort Top 50": {
+      "main": [
+        [
+          {
+            "node": "Export to CSV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "c7563478-4299-4270-ba80-b99f6324275e",
+  "meta": {
+    "instanceId": "72cd0865e2f90f19297690e674e4454d2e726e8cf2e19aba6f6122f35645abd4"
+  },
+  "id": "txbLKAlbQsI3KXxy",
+  "tags": []
+}
